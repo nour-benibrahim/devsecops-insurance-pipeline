@@ -1,2 +1,130 @@
-# devsecops-insurance-pipeline
-DevSecOps pipeline for a containerized insurance web application using GitHub Actions, Docker, Gitleaks, Trivy, Syft and Grype, with automated security gates and ISO 27001 / DORA audit evidence.
+# DevSecOps for an insurance quote API
+
+[Workflow](.github/workflows/devsecops.yml) · [GitHub Actions runs](https://github.com/nour-benibrahim/devsecops-insurance-pipeline/actions) · [Remediation example](#remediation-example)
+
+This project uses a small Flask service to demonstrate how a security check can stop a build, identify the affected package and verify a fix. The API exposes a welcome message and a health endpoint. It does not calculate quotes or process customer data.
+
+**Two security findings fail the workflow:** a secret detected by Gitleaks or a critical vulnerability for which Trivy reports a fixed version. The workflow also produces a software bill of materials (SBOM) and a separate Grype assessment. It stops at verification and evidence collection.
+
+## Run locally
+
+Install Git and Docker with Compose v2. On Windows, start Docker Desktop in Linux container mode. From PowerShell:
+
+```powershell
+git clone https://github.com/nour-benibrahim/devsecops-insurance-pipeline.git
+cd devsecops-insurance-pipeline
+docker compose up --build -d
+```
+
+Open [the health endpoint](http://127.0.0.1:8080/health). Once Waitress starts, the expected response is `{"status":"healthy"}`.
+
+| Check | PowerShell command | Expected result |
+|---|---|---|
+| API health | `Invoke-RestMethod http://127.0.0.1:8080/health` | Status is `healthy` |
+| Process identity | `docker compose exec api id` | UID and GID are 10001 |
+| Write protection | `docker compose exec api touch /app/test.txt` | The write fails with a read-only filesystem error |
+| Startup logs | `docker compose logs api` | Waitress listens on port 8000 inside the container |
+
+Stop the service with `docker compose down`.
+
+The [Dockerfile](Dockerfile) uses a versioned Python slim image, installs dependencies before copying the application and runs Waitress as a non-root user. [Docker's build context](.dockerignore) excludes the local virtual environment, Git history and unrelated files. [Compose](compose.yaml) publishes port 8080 on localhost only, makes the root filesystem read-only, drops Linux capabilities and prevents privilege escalation.
+
+## Run the pipeline
+
+Push a commit or open or update a pull request. In **Actions → DevSecOps**, select the run for that commit. Open a job to inspect its logs or **Summary** to review findings and download artifacts. The workflow requests only `contents: read` and requires no custom secrets.
+
+```mermaid
+flowchart TD
+    A[Push or pull request] --> B[Full Git history]
+    A --> C[Build image and test UID and health]
+    B --> D[Gitleaks]
+    D --> E[Redacted report and secret check result]
+    C --> F[Export Docker image]
+    F --> G[Trivy vulnerability report]
+    F --> H[Syft CycloneDX SBOM]
+    H --> I[Grype assessment]
+    G --> J[Archive full Trivy report]
+    I --> K[Archive SBOM and Grype report]
+    J --> L[Evaluate Trivy findings]
+    K --> L
+```
+
+The diagram shows data dependencies. GitHub runs two jobs in parallel. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
+
+| Tool | What the workflow checks | Effect on the run |
+|---|---|---|
+| Gitleaks | All fetched Git references and HEAD | A detection returns exit code 42. The job still attempts to upload the redacted report. |
+| Trivy | OS packages and application dependencies | The [Python check](scripts/trivy_gate.py) fails if any CRITICAL finding has a non-empty FixedVersion. |
+| Syft | Components in the built image | A CycloneDX JSON inventory is required. |
+| Grype | Known vulnerabilities matching the SBOM | Findings are informational, including critical ones. |
+
+A failed build, failed smoke test, scanner error or missing required report can also fail the workflow. A failed workflow signals a problem. Preventing a merge additionally requires repository rules that enforce the checks.
+
+## Remediation example
+
+The first Trivy run identified three fixable critical findings in Debian's `perl-base`. The [Dockerfile change](https://github.com/nour-benibrahim/devsecops-insurance-pipeline/commit/af268a7) upgraded the package during the build. The security rule stayed the same.
+
+| Recorded run | Installed perl-base | Critical | Critical with a fix | Decision |
+|---|---|---:|---:|---|
+| Before · `342b500` | 5.36.0-7+deb12u3 | 5 | 3 | Fail |
+| After · `af268a7` | 5.36.0-7+deb12u4 | 2 | 0 | Pass |
+
+These are historical results. Package repositories and vulnerability databases change over time. To reproduce the decision on a saved report, extract `trivy.json` into the repository root and run the following with Python 3:
+
+```powershell
+python scripts/trivy_gate.py trivy.json
+$LASTEXITCODE
+```
+
+For a valid report, expect 1 for the first case and 0 for the second. Keep downloaded reports out of Git.
+
+## Audit evidence
+
+Under **Summary → Artifacts**, match the commit SHA and run attempt in each archive name to the run being reviewed. The requested retention period is **30 days**. Preserve a copy before expiry if a longer audit period is needed.
+
+| Archive prefix | Files | What to inspect |
+|---|---|---|
+| `gitleaks-` | `gitleaks.json` | Rule, file, line and commit for each detection |
+| `trivy-` | `trivy.json` | Package, vulnerability ID, installed version, severity and fixed version |
+| `inventory-` | `sbom.cdx.json`, `grype.json` | Component versions and corresponding vulnerability matches |
+
+The workflow archives reports before the final Trivy decision. If an earlier technical failure prevents report generation, check the job logs for the missing evidence.
+
+### ISO/IEC 27001 and DORA mapping
+
+| Control | ISO/IEC 27001:2022 Annex A | DORA | Evidence |
+|---|---|---|---|
+| Scan Git history for secrets | A.8.29 — Security testing during development and acceptance | Art. 25(1) — Partial support for source code review | Redacted Gitleaks report and job result |
+| Scan the image and verify remediation | A.8.8 — Management of technical vulnerabilities | Art. 25(1) — Vulnerability assessments and scans | Trivy reports before and after the fix, plus the decision summary |
+| Inventory image components | A.5.9 — Inventory of information and other associated assets | Art. 8(4) and 8(6) — ICT asset identification and inventory | CycloneDX SBOM linked to the commit |
+| Assess the SBOM for known vulnerabilities | A.8.8 — Management of technical vulnerabilities | Art. 25(1) — Vulnerability scans and open-source analysis | Grype report and severity counts |
+
+These mappings describe how the checks contribute to [ISO/IEC 27001](https://www.iso.org/standard/27001) and [DORA](https://eur-lex.europa.eu/eli/reg/2022/2554/oj/eng). An image inventory covers only part of an organization's assets. The reports alone cannot establish certification or regulatory compliance. The blocking thresholds come from the case study.
+
+## Design questions
+
+### Why block only fixable critical vulnerabilities?
+
+This policy prioritizes severe findings for which a patch is available. For a critical finding without a fix, I would assess whether the affected code is reachable, limit exposure, document the risk and assign an owner and review date. If the residual risk were unacceptable, I would escalate the release decision even with a green workflow.
+
+### How do Trivy, Syft and Grype overlap?
+
+Trivy scans the image directly. Syft records components and versions in a reusable inventory. Grype scans that inventory. Trivy and Grype both identify vulnerable packages, but their matching rules and severity sources can differ. I would compare vulnerability IDs, affected packages and versions before drawing conclusions from different totals.
+
+### How would the SBOM help during a Log4Shell-style incident?
+
+I would search archived inventories for the affected package, such as `org.apache.logging.log4j:log4j-core`, and compare its versions with the advisory. The artifact names identify candidate commits. I could rescan their SBOMs with an updated database, confirm which images are deployed using deployment records, then rebuild and verify affected versions. A package match alone does not establish exploitability.
+
+## What I learned
+
+I started with Python experience and theoretical knowledge of vulnerability scanning. This project gave me practical experience with Docker, GitHub Actions and scanner exit codes.
+
+- My first synthetic AWS identifier ended in `EXAMPLE` and was excluded by Gitleaks. A second synthetic test in an isolated folder produced a redacted finding and exit code 42. I learned to test both detection and clean results.
+- The API container could start before Waitress was ready to respond. Retrying the health request made the test more reliable.
+- Updating one Debian package cleared three blocking findings. Comparing the reports helped me understand why a passing check can still contain critical findings.
+
+I want to explore how to reconcile differences between scanners and how to verify the origin of signed container images.
+
+## AI assistance
+
+I used OpenAI Codex to interpret the case study, draft and revise the API, Docker configuration, GitHub Actions workflow and Python check, troubleshoot local tests, and prepare this documentation. I ran the commands locally, pushed the changes and reviewed the GitHub Actions results.

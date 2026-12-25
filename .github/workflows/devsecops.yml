@@ -1,0 +1,37 @@
+name: DevSecOps
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t insurance-api:ci .
+
+      - name: Start API
+        run: docker run -d --name insurance-ci -p 127.0.0.1:18080:8000 insurance-api:ci
+
+      - name: Check non-root user
+        run: test "$(docker exec insurance-ci id -u)" != "0" && docker exec insurance-ci id
+
+      - name: Test health endpoint
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18080/health -o health.json
+          python3 -c "import json, sys; sys.exit(json.load(open('health.json')).get('status') != 'healthy')"
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker logs insurance-ci
+
+      - name: Remove container
+        if: always()
+        run: docker rm -f insurance-ci
+

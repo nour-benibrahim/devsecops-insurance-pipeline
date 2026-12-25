@@ -89,5 +89,28 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Generate CycloneDX SBOM with Syft
+        run: |
+          mkdir -p "$RUNNER_TEMP/inventory"
+          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/inventory:/out" \
+            anchore/syft:v1.38.0 scan docker-archive:/scan/api.tar -o cyclonedx-json=/out/sbom.cdx.json
+          jq -er '"### Syft — \(.components | length) CycloneDX entries"' "$RUNNER_TEMP/inventory/sbom.cdx.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Scan SBOM with Grype (informational)
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/inventory:/reports" \
+            anchore/grype:v0.104.2 sbom:/reports/sbom.cdx.json -o json --file /reports/grype.json
+          jq -er '"### Grype (informational) — \(.matches | length) matches", (.matches | group_by(.vulnerability.severity)[] | "- \(.[0].vulnerability.severity): \(length)")' "$RUNNER_TEMP/inventory/grype.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Archive SBOM and Grype report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: inventory-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/inventory/*.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Block critical vulnerabilities with a fix
+        if: always()
         run: python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json"

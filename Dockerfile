@@ -1,5 +1,9 @@
 FROM python:3.12.13-slim-bookworm
 
+RUN apt-get update \
+    && apt-get install -y --only-upgrade --no-install-recommends perl-base \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 

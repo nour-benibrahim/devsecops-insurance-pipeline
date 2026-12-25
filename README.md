@@ -147,3 +147,9 @@ I used OpenAI Codex to interpret the case study, draft and revise the API, Docke
 ## Security notifications
 
 Enable GitHub Issues in the repository. On pushes to main, a positive Gitleaks count or fixable critical Trivy count triggers an issue with counts, commit and run link. A count of -1 means the report was unavailable. The job checks existing bot issues by run ID to avoid repeat alerts on retries. Pull requests, scanner outages alone and advisory findings do not create issues. Delivery depends on the dashboard producing metrics and the workflow token having issue permissions.
+
+## Manual GHCR release
+
+In Actions → DevSecOps → Run workflow, select main and enable the publish checkbox only when ready. Regular pushes and pull requests never publish. The release job alone requests package write and OIDC permissions. It loads the scanned archive (retained for one day), pushes the commit tag to GHCR, then signs the registry digest with keyless Cosign. Sigstore records signing information publicly. Check package visibility separately.
+
+Require a successful verification against the workflow identity and GitHub issuer before using the image. A push can succeed before signing fails. Use the verified digest from the run summary and download verification.json from the signature artifact.

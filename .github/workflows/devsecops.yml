@@ -1,6 +1,14 @@
 name: DevSecOps
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the scanned image to GHCR and sign it with Sigstore
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -146,6 +154,15 @@ jobs:
         if: always()
         run: python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json"
 
+      - name: Stage scanned image for manual release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image/api.tar
+          retention-days: 1
+          if-no-files-found: error
+
   dashboard:
     outputs:
       secrets: ${{ steps.metrics.outputs.secrets }}
@@ -213,3 +230,53 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           body=$(printf 'Commit: %s\n\nGitleaks findings: %s\n\nFixable critical Trivy findings: %s\n\n[Review the workflow run](%s)' "$GITHUB_SHA" "$SECRETS_COUNT" "$FIXED_COUNT" "$url")
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+
+  publish-signed:
+    needs: [static-analysis, secrets-scan, build-and-test, dashboard]
+    if: >-
+      success() && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref == 'refs/heads/main' &&
+      needs.dashboard.outputs.secrets == '0' && needs.dashboard.outputs.fixed == '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-image-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: Publish the tested image
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker load -i api.tar
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag insurance-api:ci "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA" | tee push.log
+          digest=$(awk '/digest: sha256:/ {print $3}' push.log | tail -1)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign and verify by digest
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign verify "$REF" \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > verification.json
+          echo "Verified image: $REF" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signature-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verification.json
+          retention-days: 30
+      - name: Logout
+        if: always()
+        run: docker logout ghcr.io

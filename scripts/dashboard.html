@@ -21,7 +21,7 @@ i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
 <section><div class="flex"><h2>Vulnerability history</h2><select aria-label="Scanner" id="scanner"><option value="trivy">Trivy</option><option value="grype">Grype</option></select></div>
 <p>Counts by severity · bars share one scale across builds. A dash means no report was available.</p>
 <table id="trend"></table></section>
-<section><h2>Control results</h2><p>Only Gitleaks and fixable critical Trivy findings block on detection. Technical failures are tracked separately in Actions.</p><table id="checks"></table></section>
+<section><h2>Control results</h2><p>Only Gitleaks and non-exempt fixable critical Trivy findings block on detection. Technical failures are tracked separately in Actions.</p><table id="checks"></table></section>
 <p>References indicate contributions to ISO/IEC 27001:2022 and DORA. Counts from different scanners may overlap.</p></main>
 <script>
 const rows=__DATA__, $=id=>document.getElementById(id), build=$('build'), scanner=$('scanner');
@@ -32,12 +32,12 @@ rows.forEach((r,i)=>build.add(new Option('#'+r.number+' · '+r.sha,i)));build.se
 function render(){
 const r=rows[build.selectedIndex], key=scanner.value;
 const gate=r.fixed>0||r.secrets>0?'Blocked':r.fixed==null||r.secrets==null?'Unknown':'Passed';
-$('cards').innerHTML=[['Security gates',gate],['Fixable critical',r.fixed],['Secrets',r.secrets],['SBOM entries',r.syft]].map(([k,v])=>'<div class="card"><small>'+k+'</small><b class="'+(v==='Passed'?'pass':v==='Blocked'?'fail':'')+'">'+(v==null?'—':safe(v))+'</b></div>').join('');
+$('cards').innerHTML=[['Security gates',gate],['Blocking critical',r.fixed],['Secrets',r.secrets],['SBOM entries',r.syft]].map(([k,v])=>'<div class="card"><small>'+k+'</small><b class="'+(v==='Passed'?'pass':v==='Blocked'?'fail':'')+'">'+(v==null?'—':safe(v))+'</b></div>').join('');
 const max=Math.max(1,...rows.map(x=>total(x[key])));
 $('trend').innerHTML='<tr><th>Build</th><th>Distribution</th>'+levels.map((k,i)=>'<th><i style="background:'+colors[i]+'"></i>'+k+'</th>').join('')+'<th>Total</th></tr>'+rows.map(x=>{
 const o=x[key];return '<tr'+(x===r?' style="background:#eaf7f5"':'')+'><td>#'+safe(x.number)+'</td><td><div class="bar">'+levels.map((k,i)=>'<span style="background:'+colors[i]+';width:'+100*(num(o?.[k])||0)/max+'%"></span>').join('')+'</div></td>'+levels.map(k=>'<td>'+(o?num(o[k])||0:'—')+'</td>').join('')+'<td>'+(total(o)??'—')+'</td></tr>'}).join('');
 $('checks').innerHTML='<tr><th>Control</th><th>Result</th><th>Evidence</th><th>ISO Annex A</th><th>DORA</th></tr>'+[
-['Gitleaks',r.secrets,'secrets','8.29','25(1)',true],['Trivy',r.fixed,'fixable critical','8.8','25(1)',true],['Syft',r.syft,'entries','5.9','8(4), 8(6)'],['Grype',total(r.grype),'matches','8.8','25(1)'],['Semgrep',r.semgrep,'findings','8.29','25(1)'],['Hadolint',r.hadolint,'findings','8.9','25(1)']
+['Gitleaks',r.secrets,'secrets','8.29','25(1)',true],['Trivy',r.fixed,'non-exempt fixable critical','8.8','25(1)',true],['Syft',r.syft,'entries','5.9','8(4), 8(6)'],['Grype',total(r.grype),'matches','8.8','25(1)'],['Semgrep',r.semgrep,'findings','8.29','25(1)'],['Hadolint',r.hadolint,'findings','8.9','25(1)']
 ].map(([k,n,u,a,d,g])=>{n=num(n);const s=n==null?'Unavailable':k==='Syft'&&n?'Generated':n?(g?'Blocked':'Review'):k==='Syft'?'Empty':'Passed';return '<tr><td>'+k+'</td><td class="'+(s==='Blocked'?'fail':['Passed','Generated'].includes(s)?'pass':'review')+'">'+s+'</td><td>'+(n??'—')+' '+u+'</td><td>A.'+a+'</td><td>Art. '+d+'</td></tr>'}).join('')}
 build.onchange=scanner.onchange=render;render()
 </script></html>

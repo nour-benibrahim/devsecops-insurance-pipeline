@@ -29,9 +29,7 @@ def trivy(report):
         raise ValueError("No targets")
     findings = [v for r in report["Results"] for v in array(r.get("Vulnerabilities") or [])]
     counts = Counter(v["Severity"].upper() for v in findings)
-    blocked = sum(1 for v in findings if v["Severity"] == "CRITICAL"
-                  and (v.get("FixedVersion") or "").strip())
-    return dict(counts), blocked
+    return dict(counts)
 
 
 def grype(report):
@@ -42,7 +40,8 @@ def grype(report):
 scan = read("trivy.json", trivy)
 current = dict(
     number=env["GITHUB_RUN_NUMBER"], sha=env["GITHUB_SHA"][:7],
-    trivy=scan[0] if scan else None, fixed=scan[1] if scan else None,
+    trivy=scan,
+    fixed=read("decision.json", lambda d: len(array(d["blocked"]))) if scan is not None else None,
     grype=read("grype.json", grype),
     secrets=read("gitleaks.json", lambda d: len(array(d))),
     syft=read("sbom.cdx.json", lambda d: len(array(d["components"]))),

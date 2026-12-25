@@ -4,7 +4,7 @@
 
 This project uses a small Flask service to demonstrate how a security check can stop a build, identify the affected package and verify a fix. The API exposes a welcome message and a health endpoint. It does not calculate quotes or process customer data.
 
-**Two security findings fail the workflow:** a secret detected by Gitleaks or a critical vulnerability for which Trivy reports a fixed version. The workflow also produces a software bill of materials (SBOM) and a separate Grype assessment. It stops at verification and evidence collection.
+**Two security findings fail the workflow:** a secret detected by Gitleaks or a critical vulnerability for which Trivy reports a fixed version and no active exception applies. The workflow also produces a software bill of materials (SBOM) and a separate Grype assessment. Manual releases can also publish and sign the tested image.
 
 ## Run locally
 
@@ -54,7 +54,7 @@ The diagram shows data dependencies. GitHub runs three dashboard inputs and an i
 | Tool | What the workflow checks | Effect on the run |
 |---|---|---|
 | Gitleaks | All fetched Git references and HEAD | A detection returns exit code 42. The job still attempts to upload the redacted report. |
-| Trivy | OS packages and application dependencies | The [Python check](scripts/trivy_gate.py) fails if any CRITICAL finding has a non-empty FixedVersion. |
+| Trivy | OS packages and application dependencies | The [Python check](scripts/trivy_gate.py) fails if a CRITICAL finding has a non-empty FixedVersion and no valid exception. |
 | Syft | Components in the built image | A CycloneDX JSON inventory is required. |
 | Grype | Known vulnerabilities matching the SBOM | Findings are informational, including critical ones. |
 
@@ -74,6 +74,18 @@ The independent `static-analysis` job runs two offline checks after Docker pulls
 - **Hadolint** reviews the Dockerfile. DL3008 flags the unpinned Debian package upgrade. The build deliberately allows a newer patched version of `perl-base` when the layer is rebuilt. This trades exact reproducibility for patch availability. Review the SBOM for the installed version.
 
 Download `semgrep.json` and `hadolint.json` from the `static-` artifact on the run summary.
+
+## Temporary risk acceptance
+
+[exceptions.json](exceptions.json) is empty by default. Use a reviewed change for each exception. The following synthetic example belongs in documentation only.
+
+```json
+[{"cve":"CVE-2099-12345","package":"demo","version":"1","owner":"Test team","reason":"Synthetic example only","expires":"2030-01-02"}]
+```
+
+Match the exact vulnerability ID, package and installed version. Acceptance ends at 00:00 UTC on the expiry date. Each run reevaluates the policy. A malformed or duplicate entry fails the check. Keep reasons free of sensitive information because this repository is public. Exceptions never apply to Gitleaks.
+
+The original Trivy report retains every finding. The decision artifact lists accepted and blocking findings in decision.json. The dashboard, notifications and release condition use the blocking count. Test from the repository root with `python -m unittest discover -s tests -v`.
 
 ## Remediation example
 

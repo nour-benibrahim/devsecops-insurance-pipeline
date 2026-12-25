@@ -152,7 +152,18 @@ jobs:
 
       - name: Block critical vulnerabilities with a fix
         if: always()
-        run: python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json"
+        run: |
+          python3 -m unittest discover -s tests
+          python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json" "$RUNNER_TEMP/decision.json"
+
+      - name: Archive Trivy policy decision
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: decision-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/decision.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Stage scanned image for manual release
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
@@ -228,7 +239,7 @@ jobs:
             exit 0
           fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          body=$(printf 'Commit: %s\n\nGitleaks findings: %s\n\nFixable critical Trivy findings: %s\n\n[Review the workflow run](%s)' "$GITHUB_SHA" "$SECRETS_COUNT" "$FIXED_COUNT" "$url")
+          body=$(printf 'Commit: %s\n\nGitleaks findings: %s\n\nBlocking Trivy findings: %s\n\n[Review the workflow run](%s)' "$GITHUB_SHA" "$SECRETS_COUNT" "$FIXED_COUNT" "$url")
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
 
   publish-signed:

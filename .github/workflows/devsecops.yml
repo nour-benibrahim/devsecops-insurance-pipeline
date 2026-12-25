@@ -145,3 +145,40 @@ jobs:
       - name: Block critical vulnerabilities with a fix
         if: always()
         run: python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json"
+
+  dashboard:
+    if: always()
+    needs: [static-analysis, secrets-scan, build-and-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Collect reports from this attempt
+        uses: actions/download-artifact@v5
+        with:
+          pattern: '*-${{ github.sha }}-${{ github.run_attempt }}'
+          path: reports
+          merge-multiple: true
+      - name: Load previous push summaries for this branch
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p history
+          if ids=$(gh run list --workflow devsecops.yml --event push --branch "$GITHUB_REF_NAME" --limit 10 --json databaseId,number --jq ".[] | select(.number < $GITHUB_RUN_NUMBER) | .databaseId"); then
+            for id in $ids; do
+              gh run download "$id" --pattern 'dashboard-*' --dir "history/$id" || echo "No history for $id"
+            done
+          fi
+      - name: Build offline dashboard
+        run: python3 scripts/dashboard.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dashboard-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dashboard/
+          retention-days: 30
+          if-no-files-found: error

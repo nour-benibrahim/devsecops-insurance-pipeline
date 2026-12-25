@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Insurance API · Security review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#172942;font:15px/1.5 system-ui}
+header{background:#102640;color:white;border-top:5px solid #39d3b5}main,header>div{max-width:1120px;margin:auto;padding:26px}
+.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-1px}h2{font-size:19px}small,th{font-size:12px;text-transform:uppercase;letter-spacing:1px;font-weight:650}header small{color:#74e3ce}
+section,.card{background:white;border:1px solid #dae1ea;border-radius:13px;padding:21px;overflow:auto}
+section{margin-top:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+b{display:block;font-size:30px}p,small,th{color:#536580}p{font-size:13px;margin-top:7px}select{padding:9px;border:1px solid #bac7d6;border-radius:7px;background:white;color:#162940;font:inherit}
+table{width:100%;border-collapse:collapse;margin-top:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:11px;border-bottom:1px solid #e6ebf1}
+.pass{color:#08745f}.fail{color:#b62d48}.review{color:#975407}
+.bar{display:flex;height:22px;min-width:160px;border-radius:4px;overflow:hidden;background:#edf1f7}
+i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+@media(max-width:550px){main,header>div{padding:14px}.grid{grid-template-columns:1fr 1fr}.card{padding:12px}small{font-size:10px}}
+</style>
+<header><div class="flex"><div><small>Insurance API / DevSecOps</small><h1>Security review</h1></div><label>Build <select id="build"></select></label></div></header>
+<main><div id="cards" class="grid"></div>
+<section><div class="flex"><h2>Vulnerability history</h2><select aria-label="Scanner" id="scanner"><option value="trivy">Trivy</option><option value="grype">Grype</option></select></div>
+<p>Counts by severity · bars share one scale across builds. A dash means no report was available.</p>
+<table id="trend"></table></section>
+<section><h2>Control results</h2><p>Only Gitleaks and fixable critical Trivy findings block on detection. Technical failures are tracked separately in Actions.</p><table id="checks"></table></section>
+<p>References indicate contributions to ISO/IEC 27001:2022 and DORA. Counts from different scanners may overlap.</p></main>
+<script>
+const rows=__DATA__, $=id=>document.getElementById(id), build=$('build'), scanner=$('scanner');
+const levels=['CRITICAL','HIGH','MEDIUM','LOW','NEGLIGIBLE','UNKNOWN'],colors=['#c53553','#df702c','#eabb43','#337dc0','#098477','#8290a5'];
+const safe=x=>String(x).replace(/[^a-zA-Z0-9 ._-]/g,''), num=x=>Number.isSafeInteger(x)&&x>=0?x:null;
+const total=o=>o==null?null:levels.reduce((n,k)=>n+(num(o[k])||0),0);
+rows.forEach((r,i)=>build.add(new Option('#'+r.number+' · '+r.sha,i)));build.selectedIndex=rows.length-1;
+function render(){
+const r=rows[build.selectedIndex], key=scanner.value;
+const gate=r.fixed>0||r.secrets>0?'Blocked':r.fixed==null||r.secrets==null?'Unknown':'Passed';
+$('cards').innerHTML=[['Security gates',gate],['Fixable critical',r.fixed],['Secrets',r.secrets],['SBOM entries',r.syft]].map(([k,v])=>'<div class="card"><small>'+k+'</small><b class="'+(v==='Passed'?'pass':v==='Blocked'?'fail':'')+'">'+(v==null?'—':safe(v))+'</b></div>').join('');
+const max=Math.max(1,...rows.map(x=>total(x[key])));
+$('trend').innerHTML='<tr><th>Build</th><th>Distribution</th>'+levels.map((k,i)=>'<th><i style="background:'+colors[i]+'"></i>'+k+'</th>').join('')+'<th>Total</th></tr>'+rows.map(x=>{
+const o=x[key];return '<tr'+(x===r?' style="background:#eaf7f5"':'')+'><td>#'+safe(x.number)+'</td><td><div class="bar">'+levels.map((k,i)=>'<span style="background:'+colors[i]+';width:'+100*(num(o?.[k])||0)/max+'%"></span>').join('')+'</div></td>'+levels.map(k=>'<td>'+(o?num(o[k])||0:'—')+'</td>').join('')+'<td>'+(total(o)??'—')+'</td></tr>'}).join('');
+$('checks').innerHTML='<tr><th>Control</th><th>Result</th><th>Evidence</th><th>ISO Annex A</th><th>DORA</th></tr>'+[
+['Gitleaks',r.secrets,'secrets','8.29','25(1)',true],['Trivy',r.fixed,'fixable critical','8.8','25(1)',true],['Syft',r.syft,'entries','5.9','8(4), 8(6)'],['Grype',total(r.grype),'matches','8.8','25(1)'],['Semgrep',r.semgrep,'findings','8.29','25(1)'],['Hadolint',r.hadolint,'findings','8.9','25(1)']
+].map(([k,n,u,a,d,g])=>{n=num(n);const s=n==null?'Unavailable':k==='Syft'&&n?'Generated':n?(g?'Blocked':'Review'):k==='Syft'?'Empty':'Passed';return '<tr><td>'+k+'</td><td class="'+(s==='Blocked'?'fail':['Passed','Generated'].includes(s)?'pass':'review')+'">'+s+'</td><td>'+(n??'—')+' '+u+'</td><td>A.'+a+'</td><td>Art. '+d+'</td></tr>'}).join('')}
+build.onchange=scanner.onchange=render;render()
+</script></html>

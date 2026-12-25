@@ -49,7 +49,7 @@ flowchart TD
     K --> L
 ```
 
-The diagram shows data dependencies. GitHub runs three jobs in parallel. The static-analysis job runs independently of the two paths shown above. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
+The diagram shows data dependencies. GitHub runs three analysis jobs in parallel, then builds the dashboard. The static-analysis job runs independently of the two paths shown above. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
 
 | Tool | What the workflow checks | Effect on the run |
 |---|---|---|
@@ -59,6 +59,12 @@ The diagram shows data dependencies. GitHub runs three jobs in parallel. The sta
 | Grype | Known vulnerabilities matching the SBOM | Findings are informational, including critical ones. |
 
 A failed build, failed smoke test, scanner error or missing required report can also fail the workflow. A failed workflow signals a problem. Preventing a merge additionally requires repository rules that enforce the checks.
+
+## Offline security dashboard
+
+Open **Actions → DevSecOps → Summary → Artifacts**, extract the `dashboard-` archive and open `index.html` in a browser. Select a build and switch between Trivy and Grype. The gate card covers only the two blocking security rules. Check the Actions job status for technical failures.
+
+The dashboard job requests read-only access to artifacts. For branch pushes it looks up to nine earlier pushes on the same branch and reads available `metrics.json` summaries. History starts with the first dashboard run. Missing or expired reports appear as unavailable or are omitted from history. Pull requests show the current run only. Each archive is retained for 30 days.
 
 ## Static analysis
 

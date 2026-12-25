@@ -192,3 +192,22 @@ Three recommendations remain open in this design:
 - CKV_AWS_144: decide on a secondary region, recovery objectives and data residency constraints before configuring replication.
 
 These are static scan results. No live AWS environment was tested.
+
+## Local Kubernetes deployment
+
+Use Docker Desktop in Linux mode, kubectl and [Kind](https://kind.sigs.k8s.io/). The following PowerShell example uses Kind v0.30.0. Set $kind to the path of your executable. Keep the generated kubeconfig outside the repository because it contains cluster credentials.
+
+```powershell
+$kind = "$env:LOCALAPPDATA\insurance-kind\kind.exe"
+$cfg = "$env:LOCALAPPDATA\insurance-kind\config"
+# Only for a new cluster
+& $kind create cluster --name insurance --kubeconfig $cfg --wait 120s
+kubectl --kubeconfig $cfg apply -f k8s/api.yaml
+kubectl --kubeconfig $cfg -n insurance rollout status deployment/insurance-api
+kubectl --kubeconfig $cfg -n insurance get pods,svc
+kubectl --kubeconfig $cfg -n insurance port-forward service/insurance-api 9091:80
+```
+
+Open http://127.0.0.1:9091/health while forwarding is active. Ctrl+C ends forwarding. The two replicas share one local node, so they cannot survive loss of that node. The ClusterIP service stays internal. The namespace enforces the restricted Pod Security profile. The pods run as UID 10001 with a read-only root filesystem, no Linux capabilities and no mounted API token.
+
+[The manifest](k8s/api.yaml) pins the GHCR digest from release 66af178. Update it deliberately after verifying a new release. Pinning alone does not enforce signature verification at admission. To remove the entire disposable cluster, run `& $kind delete cluster --name insurance --kubeconfig $cfg`.

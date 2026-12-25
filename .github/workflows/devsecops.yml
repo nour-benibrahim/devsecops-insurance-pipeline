@@ -232,7 +232,7 @@ jobs:
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
 
   publish-signed:
-    needs: [static-analysis, secrets-scan, build-and-test, dashboard]
+    needs: [static-analysis, secrets-scan, build-and-test, dashboard, infrastructure]
     if: >-
       success() && github.event_name == 'workflow_dispatch' && inputs.publish &&
       github.ref == 'refs/heads/main' &&
@@ -280,3 +280,28 @@ jobs:
       - name: Logout
         if: always()
         run: docker logout ghcr.io
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check Terraform formatting
+        run: docker run --rm --network none -v "$PWD/infra:/infra:ro" hashicorp/terraform:1.12.2 fmt -check -diff /infra
+      - name: Review Terraform with Checkov
+        if: always()
+        run: |
+          docker run --rm --network none -v "$PWD/infra:/infra:ro" bridgecrew/checkov:3.2.495 \
+            -d /infra --framework terraform --skip-download --soft-fail -o json > "$RUNNER_TEMP/checkov.json"
+          jq -er '.summary | "### Checkov: \(.passed) passed, \(.failed) findings, \(.skipped) skipped"' "$RUNNER_TEMP/checkov.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.summary.parsing_errors == 0 and .summary.resource_count > 0' "$RUNNER_TEMP/checkov.json"
+      - name: Archive infrastructure report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: checkov-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checkov.json
+          if-no-files-found: error
+          retention-days: 30

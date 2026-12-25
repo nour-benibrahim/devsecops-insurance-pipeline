@@ -49,7 +49,7 @@ flowchart TD
     K --> L
 ```
 
-The diagram shows data dependencies. GitHub runs three analysis jobs in parallel, then builds the dashboard. The static-analysis job runs independently of the two paths shown above. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
+The diagram shows data dependencies. GitHub runs three dashboard inputs and an independent infrastructure job in parallel, then builds the dashboard. The static-analysis job runs independently of the two paths shown above. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
 
 | Tool | What the workflow checks | Effect on the run |
 |---|---|---|
@@ -153,3 +153,30 @@ Enable GitHub Issues in the repository. On pushes to main, a positive Gitleaks c
 In Actions → DevSecOps → Run workflow, select main and enable the publish checkbox only when ready. Regular pushes and pull requests never publish. The release job alone requests package write and OIDC permissions. It loads the scanned archive (retained for one day), pushes the commit tag to GHCR, then signs the registry digest with keyless Cosign. Sigstore records signing information publicly. Check package visibility separately.
 
 Require a successful verification against the workflow identity and GitHub issuer before using the image. A push can succeed before signing fails. Use the verified digest from the run summary and download verification.json from the signature artifact.
+
+## AWS infrastructure review (no deployment)
+
+[Terraform](infra/main.tf) describes a private, versioned S3 bucket with SSE-S3 encryption and a denial of insecure transport. The standalone writer policy only grants PutObject under reports/. It grants no read, list or delete permission. No identity is attached and no reports are actually sent to S3.
+
+The independent infrastructure job checks formatting and scans the source offline. Findings are advisory. Parsing failures, an empty resource inventory or a failed format check indicate technical problems. Download checkov.json from the checkov artifact. This check runs separately from the dashboard.
+
+From the repository root in PowerShell:
+
+```powershell
+docker run --rm --network none -v "${PWD}/infra:/infra:ro" hashicorp/terraform:1.12.2 fmt -check -diff /infra
+docker run --rm --network none -v "${PWD}/infra:/infra:ro" bridgecrew/checkov:3.2.495 -d /infra --framework terraform --skip-download --soft-fail --compact
+```
+
+No AWS account, credentials, Terraform initialization or deployment are required for these checks.
+
+### Checkov review
+
+The initial offline scan reported 21 passes and five findings. After enabling S3 events for EventBridge and aborting incomplete multipart uploads after seven days, Checkov reported 24 passes and three findings across eight resources. No checks were skipped. This lifecycle rule does not expire completed reports. EventBridge still needs a rule and target to notify an operator.
+
+Three recommendations remain open in this design:
+
+- CKV_AWS_145: SSE-S3 is configured. Switching to SSE-KMS requires a key access design and a review of writer permissions.
+- CKV_AWS_18: define a separate protected destination and retention policy for access logs before deployment.
+- CKV_AWS_144: decide on a secondary region, recovery objectives and data residency constraints before configuring replication.
+
+These are static scan results. No live AWS environment was tested.

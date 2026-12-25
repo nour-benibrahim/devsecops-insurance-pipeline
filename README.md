@@ -49,7 +49,7 @@ flowchart TD
     K --> L
 ```
 
-The diagram shows data dependencies. GitHub runs two jobs in parallel. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
+The diagram shows data dependencies. GitHub runs three jobs in parallel. The static-analysis job runs independently of the two paths shown above. Within `build-and-test`, Trivy and Syft read the same exported image in sequence.
 
 | Tool | What the workflow checks | Effect on the run |
 |---|---|---|
@@ -59,6 +59,15 @@ The diagram shows data dependencies. GitHub runs two jobs in parallel. Within `b
 | Grype | Known vulnerabilities matching the SBOM | Findings are informational, including critical ones. |
 
 A failed build, failed smoke test, scanner error or missing required report can also fail the workflow. A failed workflow signals a problem. Preventing a merge additionally requires repository rules that enforce the checks.
+
+## Static analysis
+
+The independent `static-analysis` job runs two offline checks after Docker pulls the scanner images. Findings are advisory. A tool execution error can still fail the job.
+
+- **Semgrep** checks `app.py` and Python files under `scripts/` against [four local rules](.semgrep.yml) covering Flask debug mode, dynamic execution, shell calls and disabled TLS verification. These targeted patterns do not cover every Python security issue.
+- **Hadolint** reviews the Dockerfile. DL3008 flags the unpinned Debian package upgrade. The build deliberately allows a newer patched version of `perl-base` when the layer is rebuilt. This trades exact reproducibility for patch availability. Review the SBOM for the installed version.
+
+Download `semgrep.json` and `hadolint.json` from the `static-` artifact on the run summary.
 
 ## Remediation example
 

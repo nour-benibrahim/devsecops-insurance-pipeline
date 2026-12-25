@@ -1,0 +1,25 @@
+rules:
+  - id: flask-debug-enabled
+    languages: [python]
+    severity: ERROR
+    message: Disable the Flask debugger.
+    pattern: $APP.run(..., debug=True, ...)
+  - id: dynamic-python-execution
+    languages: [python]
+    severity: WARNING
+    message: Review dynamic code execution and avoid untrusted input.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+  - id: shell-execution
+    languages: [python]
+    severity: WARNING
+    message: Prefer explicit subprocess arguments without a shell.
+    pattern-either:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+      - pattern: os.system(...)
+  - id: disabled-tls-verification
+    languages: [python]
+    severity: WARNING
+    message: Keep TLS certificate verification enabled.
+    pattern: requests.$METHOD(..., verify=False, ...)

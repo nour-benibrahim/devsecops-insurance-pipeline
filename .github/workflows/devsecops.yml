@@ -6,6 +6,37 @@ permissions:
   contents: read
 
 jobs:
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Scan Python with Semgrep
+        run: |
+          mkdir -p "$RUNNER_TEMP/static"
+          docker run --rm --network none -v "$PWD:/src:ro" -w /src semgrep/semgrep:1.145.0 \
+            semgrep scan --config .semgrep.yml --metrics=off --disable-version-check --no-git-ignore --strict --json app.py scripts > "$RUNNER_TEMP/static/semgrep.json"
+          jq -er '"### Semgrep: \(.results | length) findings across \(.paths.scanned | length) files"' "$RUNNER_TEMP/static/semgrep.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check Dockerfile with Hadolint
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/static"
+          docker run --rm --network none -i hadolint/hadolint:v2.12.0 hadolint --no-fail -f json - < Dockerfile > "$RUNNER_TEMP/static/hadolint.json"
+          jq -er '"### Hadolint: \(length) findings", (.[] | "- \(.code) at line \(.line) (\(.level))")' "$RUNNER_TEMP/static/hadolint.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Archive static analysis
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: static-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/static/*.json
+          if-no-files-found: error
+          retention-days: 30
+
   secrets-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10

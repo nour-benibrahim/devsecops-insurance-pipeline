@@ -70,3 +70,24 @@ jobs:
         if: always()
         run: docker rm -f insurance-ci
 
+      - name: Scan Docker image with Trivy
+        run: |
+          mkdir -p "$RUNNER_TEMP/image" "$RUNNER_TEMP/trivy"
+          docker save insurance-api:ci -o "$RUNNER_TEMP/image/api.tar"
+          docker run --rm \
+            -v "$RUNNER_TEMP/image:/scan:ro" \
+            -v "$RUNNER_TEMP/trivy:/reports" \
+            aquasec/trivy:0.77.0 image --input /scan/api.tar \
+            --scanners vuln --no-progress --format json --output /reports/trivy.json
+
+      - name: Archive full Trivy report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: trivy-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trivy/trivy.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Block critical vulnerabilities with a fix
+        run: python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json"

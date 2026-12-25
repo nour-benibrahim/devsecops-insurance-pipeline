@@ -147,6 +147,9 @@ jobs:
         run: python3 scripts/trivy_gate.py "$RUNNER_TEMP/trivy/trivy.json"
 
   dashboard:
+    outputs:
+      secrets: ${{ steps.metrics.outputs.secrets }}
+      fixed: ${{ steps.metrics.outputs.fixed }}
     if: always()
     needs: [static-analysis, secrets-scan, build-and-test]
     runs-on: ubuntu-latest
@@ -175,10 +178,38 @@ jobs:
             done
           fi
       - name: Build offline dashboard
-        run: python3 scripts/dashboard.py
+        id: metrics
+        run: |
+          python3 scripts/dashboard.py
+          jq -r '"secrets=\(.secrets // -1)\nfixed=\(.fixed // -1)"' dashboard/metrics.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: dashboard-${{ github.run_id }}-${{ github.run_attempt }}
           path: dashboard/
           retention-days: 30
           if-no-files-found: error
+
+  notify-security:
+    needs: dashboard
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (needs.dashboard.outputs.secrets > 0 || needs.dashboard.outputs.fixed > 0)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open one alert per blocked run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECRETS_COUNT: ${{ needs.dashboard.outputs.secrets }}
+          FIXED_COUNT: ${{ needs.dashboard.outputs.fixed }}
+        run: |
+          title="[Security] Blocked build #$GITHUB_RUN_NUMBER ($GITHUB_RUN_ID)"
+          titles=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[].title')
+          if grep -Fxq "$title" <<< "$titles"; then
+            echo "Alert already exists."
+            exit 0
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body=$(printf 'Commit: %s\n\nGitleaks findings: %s\n\nFixable critical Trivy findings: %s\n\n[Review the workflow run](%s)' "$GITHUB_SHA" "$SECRETS_COUNT" "$FIXED_COUNT" "$url")
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"

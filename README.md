@@ -31,7 +31,7 @@ The [Dockerfile](Dockerfile) uses a versioned Python slim image, installs depend
 
 ## Run the pipeline
 
-Push a commit or open or update a pull request. In **Actions → DevSecOps**, select the run for that commit. Open a job to inspect its logs or **Summary** to review findings and download artifacts. The workflow requests only `contents: read` and requires no custom secrets.
+Push a commit or open or update a pull request. In **Actions → DevSecOps**, select the run for that commit. Open a job to inspect its logs or **Summary** to review findings and download artifacts. Analysis jobs use `contents: read`. The dashboard also reads artifacts. Only the notification job requests `issues: write`. No custom secret is required.
 
 ```mermaid
 flowchart TD
@@ -143,3 +143,7 @@ I want to explore how to reconcile differences between scanners and how to verif
 ## AI assistance
 
 I used OpenAI Codex to interpret the case study, draft and revise the API, Docker configuration, GitHub Actions workflow and Python check, troubleshoot local tests, and prepare this documentation. I ran the commands locally, pushed the changes and reviewed the GitHub Actions results.
+
+## Security notifications
+
+Enable GitHub Issues in the repository. On pushes to main, a positive Gitleaks count or fixable critical Trivy count triggers an issue with counts, commit and run link. A count of -1 means the report was unavailable. The job checks existing bot issues by run ID to avoid repeat alerts on retries. Pull requests, scanner outages alone and advisory findings do not create issues. Delivery depends on the dashboard producing metrics and the workflow token having issue permissions.

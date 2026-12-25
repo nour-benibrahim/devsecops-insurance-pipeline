@@ -6,6 +6,41 @@ permissions:
   contents: read
 
 jobs:
+  secrets-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan Git history with Gitleaks
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/gitleaks:/reports" \
+            zricethezav/gitleaks:v8.24.3 git /repo --log-opts="--all HEAD" \
+            --redact --exit-code 42 --report-format json --report-path /reports/gitleaks.json
+
+      - name: Summarize Gitleaks findings
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/gitleaks/gitleaks.json"
+          count=$(jq -e 'if type == "array" then length else error("Invalid report") end' "$report")
+          echo "### Gitleaks — $count finding(s) for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Archive Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gitleaks-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gitleaks/gitleaks.json
+          if-no-files-found: error
+          retention-days: 30
+
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -158,7 +158,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Collect reports from this attempt
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           pattern: '*-${{ github.sha }}-${{ github.run_attempt }}'
           path: reports

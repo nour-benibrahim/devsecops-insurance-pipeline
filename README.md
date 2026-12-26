@@ -211,3 +211,20 @@ kubectl --kubeconfig $cfg -n insurance port-forward service/insurance-api 9091:8
 Open http://127.0.0.1:9091/health while forwarding is active. Ctrl+C ends forwarding. The two replicas share one local node, so they cannot survive loss of that node. The ClusterIP service stays internal. The namespace enforces the restricted Pod Security profile. The pods run as UID 10001 with a read-only root filesystem, no Linux capabilities and no mounted API token.
 
 [The manifest](k8s/api.yaml) pins the GHCR digest from release 66af178. Update it deliberately after verifying a new release. Pinning alone does not enforce signature verification at admission. To remove the entire disposable cluster, run `& $kind delete cluster --name insurance --kubeconfig $cfg`.
+
+## Kyverno admission tests
+
+The insurance namespace already uses Kubernetes Restricted Pod Security for non-root execution and privilege restrictions. The [Kyverno policy](k8s/kyverno.yaml) additionally requires application containers to use a read-only root filesystem, a SHA-256 image reference and CPU and memory limits. The digest pattern checks the reference format only. It does not verify Cosign signatures.
+
+For a fresh Kind cluster, deploy k8s/api.yaml first. Run these commands from the repository root in PowerShell. Install the controllers once per cluster.
+
+```powershell
+$cfg = "$env:LOCALAPPDATA\insurance-kind\config"
+kubectl --kubeconfig="$cfg" --context kind-insurance apply --server-side -f https://github.com/kyverno/kyverno/releases/download/v1.16.2/install.yaml
+kubectl --kubeconfig="$cfg" --context kind-insurance -n kyverno rollout status deployment/kyverno-admission-controller
+kubectl --kubeconfig="$cfg" --context kind-insurance apply -f k8s/kyverno.yaml
+kubectl --kubeconfig="$cfg" --context kind-insurance -n insurance wait --for=condition=Ready policy.kyverno.io/insurance-container-guard --timeout=90s
+.\k8s\test-policy.ps1
+```
+
+The test submits four server-side dry runs using the live Deployment template. It expects one acceptance and three denials (writable root, unpinned image, missing memory limit). Each denial must name the expected policy and rule. No test Pod is persisted. These tests run locally, outside GitHub Actions.

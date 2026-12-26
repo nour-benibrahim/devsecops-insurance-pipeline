@@ -1,0 +1,48 @@
+apiVersion: kyverno.io/v1
+kind: Policy
+metadata:
+  name: insurance-container-guard
+  namespace: insurance
+spec:
+  background: true
+  rules:
+    - name: require-read-only
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        failureAction: Enforce
+        message: Each application container must use a read-only root filesystem.
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  readOnlyRootFilesystem: true
+    - name: require-image-digest
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        failureAction: Enforce
+        message: Pin each application image by SHA-256 digest.
+        pattern:
+          spec:
+            containers:
+              - image: "*@sha256:*"
+    - name: require-resource-limits
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        failureAction: Enforce
+        message: Set CPU and memory limits for each application container.
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  limits:
+                    cpu: "?*"
+                    memory: "?*"

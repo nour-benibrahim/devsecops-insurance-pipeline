@@ -1,0 +1,5 @@
+- rule: Insurance shell demo
+  desc: Detect a marked shell execution from the application UID
+  condition: evt.type in (execve, execveat) and evt.dir=< and proc.name in (sh, dash, bash) and user.uid=10001 and proc.args contains "insurance-falco-demo"
+  output: "Marked shell execution (uid=%user.uid process=%proc.name)"
+  priority: WARNING

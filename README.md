@@ -228,3 +228,9 @@ kubectl --kubeconfig="$cfg" --context kind-insurance -n insurance wait --for=con
 ```
 
 The test submits four server-side dry runs using the live Deployment template. It expects one acceptance and three denials (writable root, unpinned image, missing memory limit). Each denial must name the expected policy and rule. No test Pod is persisted. These tests run locally, outside GitHub Actions.
+
+## Runtime detection with Falco
+
+After deploying the API on Kind, run `.\runtime\test.ps1` from the repository root in PowerShell. The test starts a temporary network-isolated Falco 0.41.3 container with BPF, PERFMON and SYS_RESOURCE capabilities. The modern eBPF probe observes Linux kernel events across the Docker VM. Use only on a dedicated local test environment.
+
+The script runs a harmless marked echo command through sh in the API deployment. The rule matches shell execution by UID 10001 with the demo marker. Expect a Warning named Insurance shell demo and a JSON Lines file in the Windows temporary directory. The script removes the sensor after testing. This is a targeted demonstration, not continuous monitoring. Kubernetes pod and namespace metadata were unavailable in the local event. The rule alone cannot identify a specific deployment.

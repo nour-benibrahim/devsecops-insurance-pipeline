@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      test_notification:
+        description: Open a TEST issue on main using a synthetic gate decision (disables publishing)
+        type: boolean
+        default: false
       publish:
         description: Push the scanned image to GHCR and sign it with Sigstore
         type: boolean
@@ -166,7 +170,7 @@ jobs:
           retention-days: 30
 
       - name: Stage scanned image for manual release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.test_notification && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v6
         with:
           name: release-image-${{ github.run_id }}-${{ github.run_attempt }}
@@ -178,6 +182,7 @@ jobs:
     outputs:
       secrets: ${{ steps.metrics.outputs.secrets }}
       fixed: ${{ steps.metrics.outputs.fixed }}
+      test_blocked: ${{ steps.drill.outputs.blocked }}
     if: always()
     needs: [static-analysis, secrets-scan, build-and-test]
     runs-on: ubuntu-latest
@@ -217,11 +222,29 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Evaluate a synthetic finding separately from audit evidence
+        id: drill
+        if: github.event_name == 'workflow_dispatch' && inputs.test_notification && github.ref == 'refs/heads/main'
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from datetime import date
+          from scripts.trivy_gate import evaluate
+          finding = dict(VulnerabilityID="CVE-2099-12345", PkgName="demo",
+                         InstalledVersion="1", FixedVersion="2", Severity="CRITICAL")
+          result = evaluate({"Results": [{"Vulnerabilities": [finding]}]}, [], date.today())
+          if len(result["blocked"]) != 1:
+              raise SystemExit("Expected one synthetic blocking finding")
+          print("blocked=1")
+          PY
+
   notify-security:
     needs: dashboard
     if: >-
-      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.dashboard.outputs.secrets > 0 || needs.dashboard.outputs.fixed > 0)
+      always() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' &&
+        (needs.dashboard.outputs.secrets > 0 || needs.dashboard.outputs.fixed > 0)) ||
+       (github.event_name == 'workflow_dispatch' && inputs.test_notification &&
+        needs.dashboard.outputs.test_blocked == '1'))
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -229,10 +252,14 @@ jobs:
       - name: Open one alert per blocked run
         env:
           GH_TOKEN: ${{ github.token }}
+          TEST_BLOCKED: ${{ needs.dashboard.outputs.test_blocked }}
           SECRETS_COUNT: ${{ needs.dashboard.outputs.secrets }}
           FIXED_COUNT: ${{ needs.dashboard.outputs.fixed }}
         run: |
           title="[Security] Blocked build #$GITHUB_RUN_NUMBER ($GITHUB_RUN_ID)"
+          if [[ "$TEST_BLOCKED" == "1" ]]; then
+            title="[TEST] Security notification drill #$GITHUB_RUN_NUMBER ($GITHUB_RUN_ID)"
+          fi
           titles=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[].title')
           if grep -Fxq "$title" <<< "$titles"; then
             echo "Alert already exists."
@@ -240,12 +267,15 @@ jobs:
           fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           body=$(printf 'Commit: %s\n\nGitleaks findings: %s\n\nBlocking Trivy findings: %s\n\n[Review the workflow run](%s)' "$GITHUB_SHA" "$SECRETS_COUNT" "$FIXED_COUNT" "$url")
+          if [[ "$TEST_BLOCKED" == "1" ]]; then
+            body="Manual notification test. One synthetic critical finding triggered the policy in isolation. See the [real scan results]($url)."
+          fi
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
 
   publish-signed:
     needs: [static-analysis, secrets-scan, build-and-test, dashboard, infrastructure]
     if: >-
-      success() && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      success() && github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.test_notification &&
       github.ref == 'refs/heads/main' &&
       needs.dashboard.outputs.secrets == '0' && needs.dashboard.outputs.fixed == '0'
     runs-on: ubuntu-latest

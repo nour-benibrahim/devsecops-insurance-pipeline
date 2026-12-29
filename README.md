@@ -8,7 +8,7 @@ This project uses a small Flask service to demonstrate how a security check can 
 
 ## Trivy remediation demo
 
-**[Watch the demo · 2 min 16 s](https://raw.githubusercontent.com/nour-benibrahim/devsecops-insurance-pipeline/main/docs/demo/demo_devsecops.mp4)** · [MP4 file in this repository](docs/demo/demo_devsecops.mp4)
+**[Watch the demo on YouTube · 2 min 16 s](https://youtu.be/oQ4S13ZWzxY)** · [Download MP4 (40.4 MiB)](https://raw.githubusercontent.com/nour-benibrahim/devsecops-insurance-pipeline/main/docs/demo/demo_devsecops.mp4)
 
 On the `demo/trivy-remediation` branch, the API passed its health check, but three critical vulnerabilities in Debian's `perl-base` package blocked the build. A targeted package upgrade in the [Dockerfile](Dockerfile) cleared all three findings without changing the [security policy](scripts/trivy_gate.py) or adding an exception.
 
@@ -19,7 +19,7 @@ On the `demo/trivy-remediation` branch, the API passed its health check, but thr
 
 Trivy reported no available fix for the two remaining critical findings at the time of the scan. Both still require follow-up.
 
-[![Security dashboard comparing runs 24 and 25. Critical findings fell from five to two, with zero blocking findings after the upgrade.](docs/demo/dashboard.png)](https://raw.githubusercontent.com/nour-benibrahim/devsecops-insurance-pipeline/main/docs/demo/demo_devsecops.mp4)
+[![Security dashboard comparing runs 24 and 25. Critical findings fell from five to two, with zero blocking findings after the upgrade.](docs/demo/dashboard.png)](https://youtu.be/oQ4S13ZWzxY)
 
 <details>
 <summary>Inspect the failed security check in run #24</summary>
